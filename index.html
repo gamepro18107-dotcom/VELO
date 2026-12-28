@@ -233,7 +233,7 @@ button:disabled{opacity:.48;cursor:not-allowed}
       </div>
     </div>
     <div class="gps-readout"><span id="gpsLed" class="gps-led"></span><span id="gpsStatus">定位尚未啟動。導航需要裝置提供真實 GPS。</span></div>
-    <div class="small-note">地圖及地名資料 © OpenStreetMap contributors · 搜尋由 <a href="https://photon.komoot.io/" target="_blank" rel="noopener" style="color:inherit">Photon</a> 提供 · 路線由 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener" style="color:inherit">FOSSGIS 單車路由服務</a> 計算。<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener" style="color:inherit">回報地圖問題</a></div>
+    <div class="small-note">地圖及地名資料 © OpenStreetMap contributors · 地點搜尋由 <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap Nominatim</a> 提供（手動搜尋、每次間隔至少 1.25 秒、設有快取；<a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener" style="color:inherit">使用政策</a>） · 路線由 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener" style="color:inherit">FOSSGIS 單車路由服務</a> 計算。<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener" style="color:inherit">回報地圖問題</a></div>
   </div>
 </section>
 
@@ -276,9 +276,10 @@ button:disabled{opacity:.48;cursor:not-allowed}
   const $ = (id) => document.getElementById(id);
   const HK_CENTER = [22.3193, 114.1694];
   const ROUTE_BASE = 'https://routing.openstreetmap.de/routed-bike';
-  const PHOTON_URL = 'https://photon.komoot.io/api/';
+  const GEOCODER_URL = 'https://nominatim.openstreetmap.org/search';
+  const HK_SEARCH_VIEWBOX = '113.75,22.58,114.55,22.12';
   const ROUTE_MIN_INTERVAL = 1150;
-  const GEOCODE_MIN_INTERVAL = 1150;
+  const GEOCODE_MIN_INTERVAL = 1250;
   const ROUTE_TIMEOUT_MS = 20000;
   const GEOCODE_TIMEOUT_MS = 12000;
   const ROUTE_CACHE_TTL = 3 * 60 * 1000;
@@ -645,19 +646,30 @@ button:disabled{opacity:.48;cursor:not-allowed}
         method: 'GET',
         mode: 'cors',
         credentials: 'omit',
+        cache: 'no-store',
         signal: controller.signal,
         headers: { 'Accept': 'application/json', 'Accept-Language': 'zh-HK,zh;q=0.9,en;q=0.8' }
       });
+      const bodyText = await response.text();
+      let payload = null;
+      if (bodyText) {
+        try { payload = JSON.parse(bodyText); }
+        catch (_) {
+          if (response.ok) throw new Error('服務回傳的資料不是有效 JSON。');
+        }
+      }
       if (!response.ok) {
-        const error = new Error(`服務回應 HTTP ${response.status}`);
+        const serviceCode = payload && (payload.code || payload.error);
+        const serviceMessage = payload && (payload.message || payload.error_description || payload.detail);
+        const detail = serviceMessage || serviceCode || (bodyText && bodyText.length < 180 ? bodyText.replace(/\s+/g, ' ').trim() : '');
+        const error = new Error(`服務回應 HTTP ${response.status}${detail ? `（${detail}）` : ''}`);
         error.status = response.status;
+        error.payload = payload;
+        error.responseText = bodyText;
         throw error;
       }
-      try {
-        return await response.json();
-      } catch (_) {
-        throw new Error('服務回傳的資料不是有效 JSON。');
-      }
+      if (!payload || typeof payload !== 'object') throw new Error('服務回傳的資料格式無效。');
+      return payload;
     } catch (error) {
       if (error && error.name === 'AbortError') throw new Error('連線逾時，請檢查網絡後重試。');
       throw error;
@@ -666,7 +678,16 @@ button:disabled{opacity:.48;cursor:not-allowed}
     }
   }
 
+  function validateRoutePoint(point, label) {
+    if (!point || !Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lon)) ||
+        Number(point.lat) < -90 || Number(point.lat) > 90 || Number(point.lon) < -180 || Number(point.lon) > 180) {
+      throw new Error(`${label}座標無效。請重新選擇位置。`);
+    }
+  }
+
   async function requestBikeRoutes(from, to, opts = {}) {
+    validateRoutePoint(from, '起點');
+    validateRoutePoint(to, '目的地');
     const cacheKey = routeCacheKey(from, to);
     const cached = routeCache.get(cacheKey);
     if (!opts.noCache && cached && Date.now() - cached.time < ROUTE_CACHE_TTL) return cached.routes;
@@ -674,18 +695,55 @@ button:disabled{opacity:.48;cursor:not-allowed}
     isRouting = true;
     updatePointText();
     try {
+      const coordinates = `${Number(from.lon).toFixed(6)},${Number(from.lat).toFixed(6)};${Number(to.lon).toFixed(6)},${Number(to.lat).toFixed(6)}`;
+      const endpoint = `${ROUTE_BASE}/route/v1/driving/${coordinates}`;
+      const makeUrl = (alternatives) => {
+        const params = new URLSearchParams({
+          overview: 'full',
+          geometries: 'geojson',
+          steps: 'true',
+          alternatives: alternatives ? 'true' : 'false'
+        });
+        return `${endpoint}?${params.toString()}`;
+      };
+      let data;
       await waitForInterval(routeRequestAt, ROUTE_MIN_INTERVAL);
       routeRequestAt = Date.now();
-      const coordinates = `${from.lon},${from.lat};${to.lon},${to.lat}`;
-      const url = `${ROUTE_BASE}/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=true&alternatives=true`;
-      let data;
-      try { data = await fetchJson(url, ROUTE_TIMEOUT_MS); }
-      catch (error) { throw new Error(`單車路線服務連線失敗：${error.message || '未知網絡錯誤'}`); }
+      try {
+        data = await fetchJson(makeUrl(true), ROUTE_TIMEOUT_MS);
+      } catch (error) {
+        const payloadCode = error && error.payload && error.payload.code;
+        const detail = `${error && error.message || ''} ${error && error.responseText || ''}`;
+        // Some deployed OSRM instances/proxies reject alternatives even though the
+        // core bike route endpoint is available. Retry once without alternatives.
+        const badCoordinateDetail = /coordinate|latitude|longitude|invalid coordinate|outside.*range/i.test(detail);
+        if (error && error.status === 400 && payloadCode !== 'NoRoute' && payloadCode !== 'NoSegment' && !badCoordinateDetail) {
+          await waitForInterval(routeRequestAt, ROUTE_MIN_INTERVAL);
+          routeRequestAt = Date.now();
+          try {
+            data = await fetchJson(makeUrl(false), ROUTE_TIMEOUT_MS);
+          } catch (retryError) {
+            const code = retryError && retryError.payload && retryError.payload.code;
+            const message = retryError && retryError.payload && retryError.payload.message;
+            const extra = message || code || retryError.message || '未知網絡錯誤';
+            throw new Error(`單車路線服務拒絕請求（HTTP ${retryError.status || '錯誤'}）：${extra}。請檢查起終點是否在可騎道路附近，或稍後重試。`);
+          }
+        } else {
+          if (payloadCode === 'NoRoute') throw new Error('找不到可行的單車道路路線，請更改起點或目的地。');
+          if (payloadCode === 'NoSegment') throw new Error('起點或目的地附近沒有可連接的單車道路網，請在道路附近重新選點。');
+          const message = error && error.payload && error.payload.message;
+          const extra = message || payloadCode || error.message || '未知網絡錯誤';
+          throw new Error(`單車路線服務連線失敗：${extra}`);
+        }
+      }
       if (!data || data.code !== 'Ok' || !Array.isArray(data.routes) || data.routes.length === 0) {
         const code = data && data.code ? data.code : 'InvalidResponse';
         const detail = data && data.message ? `：${data.message}` : '';
         if (code === 'NoRoute') throw new Error('找不到可行的單車道路路線，請更改起點或目的地。');
         if (code === 'NoSegment') throw new Error('起點或目的地附近沒有可連接的單車道路網，請在道路附近重新選點。');
+        if (code === 'InvalidValue' || code === 'InvalidQuery' || code === 'InvalidUrl') {
+          throw new Error(`單車路線服務拒絕請求（${code}）${detail}。請重新選擇起點及目的地。`);
+        }
         throw new Error(`單車路線計算失敗（${code}）${detail}`);
       }
       const validRoutes = [];
@@ -912,11 +970,34 @@ button:disabled{opacity:.48;cursor:not-allowed}
     }
   }
 
+  function normaliseNominatimResults(items) {
+    if (!Array.isArray(items)) throw new Error('地點搜尋服務回傳格式無效。');
+    return items.map(item => {
+      const lon = Number(item && item.lon);
+      const lat = Number(item && item.lat);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat) || lon < -180 || lon > 180 || lat < -90 || lat > 90) return null;
+      const namedetails = item.namedetails || {};
+      const name = namedetails['name:zh-Hant'] || namedetails['name:zh'] || namedetails.name || item.name || (item.display_name || '').split(',')[0] || '未命名地點';
+      return {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [lon, lat] },
+        properties: {
+          name,
+          display_name: item.display_name || '',
+          category: item.category || item.class || '',
+          type: item.type || '',
+          address: item.address || {},
+          country_code: item.address && item.address.country_code || ''
+        }
+      };
+    }).filter(Boolean);
+  }
+
   async function searchPlaces() {
     const query = $('searchInput').value.trim();
-    if (!query) { showToast('請輸入地點名稱或地址。'); return; }
+    if (!query) { showToast('請輸入香港地點名稱、街道或地址。'); return; }
     if (isGeocoding) return;
-    const key = query.toLocaleLowerCase();
+    const key = `hk:${query.toLocaleLowerCase()}`;
     let results = geocodeCache.get(key);
     try {
       if (!results) {
@@ -925,35 +1006,36 @@ button:disabled{opacity:.48;cursor:not-allowed}
         $('searchBtn').textContent = '搜尋中';
         await waitForInterval(geocodeRequestAt, GEOCODE_MIN_INTERVAL);
         geocodeRequestAt = Date.now();
-        // First try Photon with Hong Kong location bias and Traditional Chinese preference.
-        // Some public Photon deployments reject optional parameters; retry with the
-        // documented minimal q + limit request on HTTP 400 instead of failing outright.
-        const preferredParams = new URLSearchParams({
-          q: query,
-          limit: '7',
-          lang: 'zh-Hant',
-          lat: String(HK_CENTER[0]),
-          lon: String(HK_CENTER[1])
-        });
-        let data;
-        try {
-          data = await fetchJson(`${PHOTON_URL}?${preferredParams.toString()}`, GEOCODE_TIMEOUT_MS);
-        } catch (firstError) {
-          if (!firstError || firstError.status !== 400) throw firstError;
+        // Nominatim is called only after an explicit submit (no autocomplete).
+        // Search Hong Kong first; if nothing matches, retry worldwide with Hong Kong bias.
+        const requestNominatim = async (hongKongOnly) => {
           await waitForInterval(geocodeRequestAt, GEOCODE_MIN_INTERVAL);
           geocodeRequestAt = Date.now();
-          const fallbackParams = new URLSearchParams({ q: query, limit: '7' });
-          data = await fetchJson(`${PHOTON_URL}?${fallbackParams.toString()}`, GEOCODE_TIMEOUT_MS);
-        }
-        if (!data || !Array.isArray(data.features)) throw new Error('地點搜尋服務回傳格式無效。');
-        results = data.features.filter(f => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length >= 2 && Number.isFinite(f.geometry.coordinates[0]) && Number.isFinite(f.geometry.coordinates[1]));
+          const params = new URLSearchParams({
+            q: query,
+            format: 'jsonv2',
+            addressdetails: '1',
+            namedetails: '1',
+            limit: '8',
+            viewbox: HK_SEARCH_VIEWBOX,
+            'accept-language': 'zh-HK,zh,en'
+          });
+          if (hongKongOnly) params.set('countrycodes', 'hk');
+          const data = await fetchJson(`${GEOCODER_URL}?${params.toString()}`, GEOCODE_TIMEOUT_MS);
+          return normaliseNominatimResults(data).filter(feature => {
+            if (!hongKongOnly) return true;
+            return !feature.properties.country_code || feature.properties.country_code.toLowerCase() === 'hk';
+          });
+        };
+        results = await requestNominatim(true);
+        if (!results.length) results = await requestNominatim(false);
         geocodeCache.set(key, results);
-        if (geocodeCache.size > 40) geocodeCache.delete(geocodeCache.keys().next().value);
+        if (geocodeCache.size > 60) geocodeCache.delete(geocodeCache.keys().next().value);
       }
       showSearchResults(results);
-      if (!results.length) showToast('找不到相關地點，請嘗試其他名稱。');
+      if (!results.length) showToast('香港範圍內找不到這個地點。請嘗試完整地名、街道名稱或附近地標。', 4800);
     } catch (error) {
-      showToast(`地點搜尋失敗：${error.message || '請稍後重試。'}`, 4800);
+      showToast(`地點搜尋失敗：${error.message || '請稍後重試。'}`, 5200);
     } finally {
       isGeocoding = false;
       $('searchBtn').disabled = false;
@@ -962,9 +1044,15 @@ button:disabled{opacity:.48;cursor:not-allowed}
   }
 
   function featureLabel(props) {
-    const primary = props.name || props.street || props.locality || '未命名地點';
-    const secondary = [props.housenumber, props.street && props.name ? props.street : '', props.district, props.city, props.state, props.country].filter(Boolean).join(', ');
-    return { name: primary, detail: secondary };
+    const primary = props.name || props.street || props.locality || (props.display_name || '').split(',')[0] || '未命名地點';
+    let secondary = props.display_name || '';
+    if (secondary.startsWith(primary)) secondary = secondary.slice(primary.length).replace(/^[,，\s]+/, '');
+    if (!secondary) {
+      const address = props.address || {};
+      secondary = [address.road, address.suburb, address.city_district, address.city, address.county, address.state, address.postcode].filter(Boolean).join(', ');
+    }
+    const type = [props.category, props.type].filter(Boolean).join(' · ');
+    return { name: primary, detail: [secondary, type].filter(Boolean).join(' · ') };
   }
 
   function showSearchResults(features) {
