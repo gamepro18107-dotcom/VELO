@@ -641,9 +641,23 @@ button:disabled{opacity:.48;cursor:not-allowed}
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', signal: controller.signal, headers: { 'Accept': 'application/json' } });
-      if (!response.ok) throw new Error(`服務回應 HTTP ${response.status}`);
-      return await response.json();
+      const response = await fetch(url, {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit',
+        signal: controller.signal,
+        headers: { 'Accept': 'application/json', 'Accept-Language': 'zh-HK,zh;q=0.9,en;q=0.8' }
+      });
+      if (!response.ok) {
+        const error = new Error(`服務回應 HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+      try {
+        return await response.json();
+      } catch (_) {
+        throw new Error('服務回傳的資料不是有效 JSON。');
+      }
     } catch (error) {
       if (error && error.name === 'AbortError') throw new Error('連線逾時，請檢查網絡後重試。');
       throw error;
@@ -911,8 +925,26 @@ button:disabled{opacity:.48;cursor:not-allowed}
         $('searchBtn').textContent = '搜尋中';
         await waitForInterval(geocodeRequestAt, GEOCODE_MIN_INTERVAL);
         geocodeRequestAt = Date.now();
-        const params = new URLSearchParams({ q: query, limit: '7', lang: 'zh', lat: String(HK_CENTER[0]), lon: String(HK_CENTER[1]) });
-        const data = await fetchJson(`${PHOTON_URL}?${params.toString()}`, GEOCODE_TIMEOUT_MS);
+        // First try Photon with Hong Kong location bias and Traditional Chinese preference.
+        // Some public Photon deployments reject optional parameters; retry with the
+        // documented minimal q + limit request on HTTP 400 instead of failing outright.
+        const preferredParams = new URLSearchParams({
+          q: query,
+          limit: '7',
+          lang: 'zh-Hant',
+          lat: String(HK_CENTER[0]),
+          lon: String(HK_CENTER[1])
+        });
+        let data;
+        try {
+          data = await fetchJson(`${PHOTON_URL}?${preferredParams.toString()}`, GEOCODE_TIMEOUT_MS);
+        } catch (firstError) {
+          if (!firstError || firstError.status !== 400) throw firstError;
+          await waitForInterval(geocodeRequestAt, GEOCODE_MIN_INTERVAL);
+          geocodeRequestAt = Date.now();
+          const fallbackParams = new URLSearchParams({ q: query, limit: '7' });
+          data = await fetchJson(`${PHOTON_URL}?${fallbackParams.toString()}`, GEOCODE_TIMEOUT_MS);
+        }
         if (!data || !Array.isArray(data.features)) throw new Error('地點搜尋服務回傳格式無效。');
         results = data.features.filter(f => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length >= 2 && Number.isFinite(f.geometry.coordinates[0]) && Number.isFinite(f.geometry.coordinates[1]));
         geocodeCache.set(key, results);
