@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101b2d">
+<title>VELO｜單車導航</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#101b2d;--panel:#17253a;--panel2:#20334d;--text:#f3f7fb;--muted:#9fb0c4;--line:#30445d;--mint:#68e0bd;--blue:#76b7ff;--danger:#ff8e8e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif}
+.app{max-width:1100px;margin:auto;min-height:100vh;display:flex;flex-direction:column}.top{padding:18px 20px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);gap:12px}
+.brand{display:flex;align-items:center;gap:11px}.logo{width:39px;height:39px;border-radius:13px;background:var(--mint);color:#102337;display:grid;place-items:center;font-size:22px;font-weight:900}.brand h1{font-size:18px;margin:0;letter-spacing:.12em}.brand small{display:block;color:var(--muted);font-size:11px;letter-spacing:.12em;margin-top:3px}
+.pill{font-size:11px;color:var(--mint);border:1px solid #397d70;padding:6px 10px;border-radius:99px;white-space:nowrap}
+main{display:grid;grid-template-columns:350px 1fr;gap:14px;padding:14px;flex:1;min-height:0}.side{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px}.eyebrow{font-size:11px;color:var(--mint);letter-spacing:.14em;font-weight:800;margin:0 0 12px}
+.field{margin-bottom:12px}.field label{display:block;color:var(--muted);font-size:12px;margin:0 0 7px}.inputrow{display:flex;gap:7px}.field input,.weight input{width:100%;min-width:0;background:#0f1a2b;border:1px solid var(--line);border-radius:11px;padding:12px;color:var(--text);font-size:14px;outline:none}.field input:focus,.weight input:focus{border-color:var(--mint)}button{border:0;cursor:pointer;font-weight:750;font-size:13px;border-radius:11px;padding:11px 13px;white-space:nowrap}.locbtn{background:var(--panel2);color:var(--mint);border:1px solid var(--line)}.primary{width:100%;background:var(--mint);color:#102337;padding:14px;margin-top:3px}.secondary{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.status{font-size:12px;line-height:1.55;color:var(--muted);padding:10px 11px;background:#0f1a2b;border-radius:10px;margin-top:12px}.status.error{color:#ffc0c0;border:1px solid #75434b}.status.good{color:#a9f2d9;border:1px solid #397d70}
+.mapwrap{position:relative;min-height:520px;border-radius:18px;overflow:hidden;border:1px solid var(--line);background:#dbe5e7}#map{height:100%;min-height:520px;width:100%}.maptag{position:absolute;z-index:500;top:12px;left:12px;background:#101b2ddd;color:#fff;padding:8px 11px;border-radius:10px;font-size:11px;backdrop-filter:blur(8px)}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.metric{background:#0f1a2b;border-radius:12px;padding:12px 9px;min-width:0}.metric strong{display:block;font-size:19px;letter-spacing:-.04em}.metric span{font-size:10px;color:var(--muted);display:block;margin-top:5px}.weight{display:flex;align-items:center;gap:8px;margin-top:12px;color:var(--muted);font-size:12px}.weight input{width:76px;padding:8px}.routehead{display:flex;justify-content:space-between;align-items:center;gap:8px}.routehead h2{font-size:14px;margin:0}.routehead span{font-size:10px;color:var(--muted)}.steps{max-height:220px;overflow:auto;margin-top:10px}.step{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:12px;line-height:1.5}.step b{color:var(--mint);min-width:20px}.voice{margin-top:10px;width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+footer{padding:0 18px 14px;text-align:center;color:#8192a8;font-size:10px;line-height:1.5}
+.leaflet-control-attribution{font-size:9px!important}
+@media(max-width:760px){main{display:flex;flex-direction:column;padding:10px;gap:10px}.top{padding:14px 15px}.card{padding:14px}.mapwrap{order:-1;min-height:42vh;height:42vh}#map{min-height:42vh}.metrics{gap:6px}.metric strong{font-size:17px}.steps{max-height:180px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header class="top"><div class="brand"><div class="logo">↗</div><div><h1>VELO</h1><small>RIDE YOUR WAY · 單車導航</small></div></div><div class="pill">● 無需 API KEY</div></header>
+<main>
+<section class="side">
+<div class="card">
+<p class="eyebrow">PLAN YOUR RIDE / 路線規劃</p>
+<div class="field"><label for="start">起點</label><div class="inputrow"><input id="start" placeholder="取得定位後自動填入" autocomplete="off"><button class="locbtn" id="locate" title="重新定位">◎ 定位</button></div></div>
+<div class="field"><label for="end">終點</label><input id="end" placeholder="輸入目的地，例如：東京車站" autocomplete="off"></div>
+<button class="primary" id="plan">規劃單車路線　→</button>
+<div id="status" class="status">正在取得目前位置…若定位未成功，你仍可手動輸入起點與終點。</div>
+<div class="metrics">
+<div class="metric"><strong id="distance">—</strong><span>預計總距離</span></div>
+<div class="metric"><strong id="duration">—</strong><span>預估騎行時間</span></div>
+<div class="metric"><strong id="calories">—</strong><span>預計消耗熱量</span></div>
+</div>
+<div class="weight"><label for="weight">體重估算</label><input id="weight" type="number" min="25" max="250" value="65"><span>kg（用於熱量估算）</span></div>
+</div>
+<div class="card">
+<div class="routehead"><h2>導航指引</h2><span id="stepCount">尚未規劃路線</span></div>
+<div id="steps" class="steps"><div style="color:var(--muted);font-size:12px;padding:12px 0">完成路線規劃後，這裡會顯示轉彎指引。</div></div>
+<button class="voice" id="speak" disabled>🔊　朗讀第一步導航指引</button>
+</div>
+</section>
+<section class="mapwrap"><div id="map"></div><div class="maptag">LIVE MAP · OPENSTREETMAP</div></section>
+</main>
+<footer>地圖 © OpenStreetMap contributors · 搜尋 © Nominatim · 路線 © openstreetmap.de<br>本原型使用公開服務，需連接網絡；請遵守各服務使用政策。騎行時間及熱量均為估算值。</footer>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const status = $('status');
+const map = L.map('map', {zoomControl:true}).setView([20,0],2);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+let current = null, startMarker = null, endMarker = null, routeLayer = null, firstInstruction = '';
+const setStatus = (msg,type='') => {status.textContent=msg;status.className='status '+type;};
+const setStartMarker = (latlng) => {
+ if(startMarker) map.removeLayer(startMarker);
+ startMarker=L.marker(latlng).addTo(map).bindPopup('目前位置／起點');
+};
+function locate(){
+ setStatus('正在向瀏覽器要求定位權限…');
+ if(!navigator.geolocation){setStatus('此瀏覽器不支援定位功能。請手動輸入起點地址。','error');return;}
+ navigator.geolocation.getCurrentPosition(async pos=>{
+  current=[pos.coords.latitude,pos.coords.longitude];
+  setStartMarker(current);map.setView(current,15);
+  $('start').value=pos.coords.latitude.toFixed(6)+', '+pos.coords.longitude.toFixed(6);
+  setStatus('已取得目前位置。你可以直接使用此位置作為起點，或修改起點地址。','good');
+  try{
+   const u='https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='+current[0]+'&lon='+current[1];
+   const r=await fetch(u); if(r.ok){const d=await r.json();if(d.display_name)$('start').value=d.display_name.split(',').slice(0,4).join(',');}
+  }catch(e){}
+ },err=>{
+  const messages={1:'你拒絕了定位權限。請在瀏覽器允許定位，或手動輸入起點。',2:'目前無法取得定位訊號。請稍後重試，或手動輸入起點。',3:'定位逾時。請重試，或手動輸入起點。'};
+  setStatus(messages[err.code]||'定位失敗。請手動輸入起點地址。','error');
+ },{enableHighAccuracy:true,timeout:12000,maximumAge:30000});
+}
+async function geocode(q){
+ const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(q);
+ const res=await fetch(url,{headers:{'Accept':'application/json'}});
+ if(!res.ok)throw new Error('地點搜尋服務暫時無法使用，請稍後再試。');
+ const data=await res.json();
+ if(!data.length)throw new Error('找不到「'+q+'」，請檢查地點名稱或輸入更完整的地址。');
+ return [Number(data[0].lat),Number(data[0].lon)];
+}
+function instruction(step){
+ const m=step.maneuver||{}, type=m.type||'', mod=m.modifier||'', road=step.name?('，進入'+step.name):'';
+ const dirs={'left':'左轉','slight left':'靠左轉','sharp left':'大幅左轉','right':'右轉','slight right':'靠右轉','sharp right':'大幅右轉','uturn':'迴轉','straight':'直行'};
+ if(type==='depart')return '出發'+road;
+ if(type==='arrive')return '抵達目的地';
+ if(type==='roundabout'||type==='rotary')return '進入圓環，按指示方向離開'+road;
+ if(type==='turn'||type==='end of road'||type==='fork'||type==='merge')return (dirs[mod]||'繼續前進')+road;
+ if(type==='new name'||type==='continue')return '繼續直行'+road;
+ if(type==='on ramp')return '駛上引道'+road;
+ if(type==='off ramp')return '駛出引道'+road;
+ return '繼續前進'+road;
+}
+async function plan(){
+ const s=$('start').value.trim(), e=$('end').value.trim();
+ if(!s||!e){setStatus('請先輸入起點及終點。','error');return;}
+ $('plan').disabled=true;$('plan').textContent='正在規劃…';setStatus('正在搜尋起點及終點，請稍候…');
+ try{
+  const a=await geocode(s), b=await geocode(e);
+  setStatus('地點已找到，正在計算單車路線…');
+  // OpenStreetMap Germany provides a public OSRM-compatible bicycle routing profile.
+  const url=`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson&steps=true`;
+  const response=await fetch(url);
+  if(!response.ok)throw new Error('單車路線服務暫時無法使用（HTTP '+response.status+'）。請稍後再試。');
+  const data=await response.json();
+  if(data.code!=='Ok'||!data.routes||!data.routes.length)throw new Error('目前找不到可用的單車路線，請嘗試其他起點或終點。');
+  const r=data.routes[0], coords=r.geometry.coordinates.map(p=>[p[1],p[0]]);
+  if(routeLayer)map.removeLayer(routeLayer);
+  if(startMarker)map.removeLayer(startMarker);
+  if(endMarker)map.removeLayer(endMarker);
+  routeLayer=L.polyline(coords,{color:'#087f70',weight:6,opacity:.9,lineCap:'round',lineJoin:'round'}).addTo(map);
+  startMarker=L.marker(a).addTo(map).bindPopup('起點');endMarker=L.marker(b).addTo(map).bindPopup('終點');
+  map.fitBounds(routeLayer.getBounds(),{padding:[35,35]});
+  const km=r.distance/1000, hours=r.duration/3600, mins=Math.round(hours*60);
+  const weight=Math.max(25,Math.min(250,Number($('weight').value)||65));
+  const kcal=Math.round(6.8*weight*hours);
+  $('distance').textContent=km.toFixed(1)+' km';
+  $('duration').textContent=mins<60?mins+' 分鐘':Math.floor(mins/60)+' 小時 '+(mins%60)+' 分';
+  $('calories').textContent=kcal+' kcal';
+  const all=(r.legs||[]).flatMap(l=>l.steps||[]).filter(st=>st.maneuver&&st.maneuver.type!=='depart');
+  const list=all.length?all:[{maneuver:{type:'continue'},name:''}];
+  firstInstruction=instruction(list[0]);
+  $('steps').innerHTML=list.slice(0,30).map((st,i)=>`<div class="step"><b>${i+1}</b><span>${escapeHtml(instruction(st))}${st.distance>0?' · '+(st.distance>=1000?(st.distance/1000).toFixed(1)+' 公里':Math.round(st.distance)+' 米'):''}</span></div>`).join('');
+  $('stepCount').textContent=list.length+' 個導航步驟';
+  $('speak').disabled=false;
+  setStatus('路線規劃完成！請留意實際路況及道路標示。','good');
+ }catch(err){setStatus(err.message||'發生未知錯誤，請稍後再試。','error');}
+ finally{$('plan').disabled=false;$('plan').textContent='規劃單車路線　→';}
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+$('locate').addEventListener('click',locate);
+$('plan').addEventListener('click',plan);
+$('speak').addEventListener('click',()=>{
+ if(!firstInstruction)return;
+ if(!('speechSynthesis' in window)){setStatus('此瀏覽器不支援語音朗讀功能。','error');return;}
+ speechSynthesis.cancel();
+ const utter=new SpeechSynthesisUtterance('第一步導航提示：'+firstInstruction);
+ utter.lang='zh-HK';utter.rate=.9;speechSynthesis.speak(utter);
+});
+$('weight').addEventListener('change',()=>{if($('distance').textContent!=='—')$('plan').click();});
+$('end').addEventListener('keydown',e=>{if(e.key==='Enter')plan();});
+locate();
+})();
+</script>
+</body>
+</html>
