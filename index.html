@@ -255,7 +255,7 @@ button:disabled{opacity:.48;cursor:not-allowed}
       </div>
     </div>
     <div class="gps-readout"><span id="gpsLed" class="gps-led"></span><span id="gpsStatus">定位尚未啟動。導航需要裝置提供真實 GPS。</span></div>
-    <div class="small-note">地圖底圖及中文地名：Map from Lands Department © <a href="https://www.landsd.gov.hk/" target="_blank" rel="noopener" style="color:inherit">香港地政總署</a>（EPSG:3857） · 香港地址由 <a href="https://www.als.ogcio.gov.hk/" target="_blank" rel="noopener" style="color:inherit">政府地址查詢服務 ALS</a> 提供；地標由 <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap Nominatim</a> 補充 · © OpenStreetMap contributors · 單車設施資料：<a href="https://data.gov.hk/" target="_blank" rel="noopener" style="color:inherit">DATA.GOV.HK 運輸署</a> · 路線由 <a href="https://openrouteservice.org/" target="_blank" rel="noopener" style="color:inherit">OpenRouteService</a> 計算。<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap 資料版權</a></div>
+    <div class="small-note">地圖底圖及中文地名：Map from Lands Department © <a href="https://www.landsd.gov.hk/" target="_blank" rel="noopener" style="color:inherit">香港地政總署</a>（EPSG:3857） · 香港地址由 <a href="https://www.als.gov.hk/" target="_blank" rel="noopener" style="color:inherit">政府地址查詢服務 ALS</a> 提供；地標由 <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap Nominatim</a> 補充 · © OpenStreetMap contributors · 單車設施資料：<a href="https://data.gov.hk/" target="_blank" rel="noopener" style="color:inherit">DATA.GOV.HK 運輸署</a> · 路線由 <a href="https://openrouteservice.org/" target="_blank" rel="noopener" style="color:inherit">OpenRouteService</a> 計算。<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap 資料版權</a></div>
   </div>
 </section>
 
@@ -305,7 +305,7 @@ button:disabled{opacity:.48;cursor:not-allowed}
   // LandsD XYZ PNG 服務：WGS84 tile matrix 對應 Leaflet 預設 EPSG:3857 地圖。
   const LANDSD_BASEMAP_URL = 'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/basemap/WGS84/{z}/{x}/{y}.png';
   const LANDSD_LABEL_URL = 'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/label/hk/tc/WGS84/{z}/{x}/{y}.png';
-  const ALS_URL = 'https://www.als.ogcio.gov.hk/lookup';
+  const ALS_URL = 'https://www.als.gov.hk/lookup'; // 現行官方 ALS 網域（DATA.GOV.HK 文件所列）
   const GEOCODER_URL = 'https://nominatim.openstreetmap.org/search';
   const HK_SEARCH_VIEWBOX = '113.75,22.58,114.55,22.12';
   // 運輸署於 DATA.GOV.HK 發布的原始空間資料為 GML；前端轉成 GeoJSON 供 Leaflet 使用。
@@ -1253,7 +1253,7 @@ button:disabled{opacity:.48;cursor:not-allowed}
     const controller = new AbortController();
     searchAbortController = controller;
     const sequence = ++searchSequence;
-    const key = `hk:${query.toLocaleLowerCase()}`;
+    const key = `hk:${query.toLocaleLowerCase()}:${autocomplete ? 'autocomplete' : 'full'}`;
     let results = geocodeCache.get(key);
     $('clearSearchBtn').classList.toggle('show', Boolean(query));
     if (!results) {
@@ -1289,15 +1289,24 @@ button:disabled{opacity:.48;cursor:not-allowed}
           const data = await fetchJson(`${GEOCODER_URL}?${params.toString()}`, GEOCODE_TIMEOUT_MS, { signal: controller.signal });
           return normaliseNominatimResults(data).filter(feature => !feature.properties.country_code || feature.properties.country_code.toLowerCase() === 'hk');
         };
-        const settled = await Promise.allSettled([requestAls(), requestNominatim()]);
+        // ALS 官方地址服務可用於輸入期間的地址聯想；Nominatim 公共服務政策不允許逐字 autocomplete，
+        // 因此只在使用者按 Enter／搜尋按鈕時才查地標，避免違反其使用政策及觸發限流。
+        const jobs = autocomplete
+          ? [requestAls()]
+          : [requestAls(), requestNominatim()];
+        const settled = await Promise.allSettled(jobs);
         if (controller.signal.aborted || sequence !== searchSequence) return;
         const official = settled[0].status === 'fulfilled' ? settled[0].value : [];
-        const landmarks = settled[1].status === 'fulfilled' ? settled[1].value : [];
+        const landmarks = !autocomplete && settled[1] && settled[1].status === 'fulfilled' ? settled[1].value : [];
         results = dedupeSearchResults([...official, ...landmarks]);
         geocodeCache.set(key, results);
         if (geocodeCache.size > 80) geocodeCache.delete(geocodeCache.keys().next().value);
         showSearchResults(results);
-        if (!results.length) showSearchMessage('找不到相符的香港地點，請嘗試更完整的名稱');
+        if (!results.length) {
+          showSearchMessage(autocomplete
+            ? '暫時沒有相符的官方地址；按 Enter 或「搜尋」可再查找公園、碼頭及其他地標。'
+            : '找不到相符的香港地點，請嘗試地點全名或加入所屬地區。');
+        }
         if (settled.every(result => result.status === 'rejected') && !results.length) {
           const messages = settled.map(result => result.reason && result.reason.message).filter(Boolean);
           if (messages.length) showToast(`搜尋服務暫時未能連線：${messages[0]}`, 4500);
